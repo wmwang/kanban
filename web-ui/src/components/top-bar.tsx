@@ -9,6 +9,7 @@ import {
 	CircleArrowDown,
 	Command,
 	GitBranch,
+	Layers,
 	Menu,
 	Play,
 	Plus,
@@ -29,7 +30,7 @@ import { Dialog, DialogBody, DialogFooter, DialogHeader } from "@/components/ui/
 import { Spinner } from "@/components/ui/spinner";
 import { Tooltip } from "@/components/ui/tooltip";
 import { useIsMobile } from "@/hooks/use-is-mobile";
-import type { RuntimeGitSyncAction, RuntimeProjectShortcut } from "@/runtime/types";
+import type { RuntimeGitSyncAction, RuntimeProjectShortcut, RuntimeWorkflowTemplate } from "@/runtime/types";
 import {
 	useHomeGitSummaryValue,
 	useTaskWorkspaceInfoValue,
@@ -313,6 +314,10 @@ export function TopBar({
 	canOpenWorkspace,
 	isOpeningWorkspace,
 	hideProjectDependentActions = false,
+	activeWorkflowId,
+	workflows,
+	onApplyWorkflowTemplate,
+	onOpenWorkflowConfig,
 }: {
 	onToggleSidebar?: () => void;
 	onBack?: () => void;
@@ -348,6 +353,10 @@ export function TopBar({
 	canOpenWorkspace: boolean;
 	isOpeningWorkspace: boolean;
 	hideProjectDependentActions?: boolean;
+	activeWorkflowId?: string;
+	workflows?: RuntimeWorkflowTemplate[];
+	onApplyWorkflowTemplate?: (workflowId: string) => Promise<void>;
+	onOpenWorkflowConfig?: () => void;
 }): React.ReactElement {
 	const isMobile = useIsMobile();
 	const displayWorkspacePath = workspacePath ? formatPathForDisplay(workspacePath) : null;
@@ -672,6 +681,83 @@ export function TopBar({
 							) : null}
 						</>
 					) : null}
+
+					{/* Workflow Selector */}
+					{workflows && workflows.length > 0 && (
+						<RadixPopover.Root>
+							<RadixPopover.Trigger asChild>
+								<Button
+									variant="ghost"
+									size="sm"
+									icon={<Layers size={16} />}
+									className={cn("ml-0.5 mr-0.5 text-xs gap-1.5 px-2.5", isMobile && MOBILE_TOUCH_TARGET)}
+									title="工作流設定"
+								>
+									{!isMobile && (
+										<span className="max-w-[100px] truncate text-left">
+											{workflows.find((w) => w.id === activeWorkflowId)?.name || "預設看板"}
+										</span>
+									)}
+									<ChevronDown size={10} className="opacity-60 shrink-0" />
+								</Button>
+							</RadixPopover.Trigger>
+							<RadixPopover.Portal>
+								<RadixPopover.Content
+									className="z-50 rounded-lg border border-border bg-surface-2 p-1 shadow-xl"
+									style={{ animation: "kb-tooltip-show 100ms ease" }}
+									sideOffset={5}
+									align="end"
+								>
+									<div className="min-w-[280px] max-w-[320px] text-xs">
+										<div className="px-3 py-1.5 text-text-tertiary font-semibold border-b border-border/40 mb-1">
+											切換工作流
+										</div>
+										<div className="max-h-[300px] overflow-y-auto space-y-0.5">
+											{workflows.map((flow) => {
+												const isSelected =
+													flow.id === activeWorkflowId ||
+													(!activeWorkflowId && flow.id === "default-kanban");
+												return (
+													<button
+														type="button"
+														key={flow.id}
+														className={cn(
+															"flex w-full items-start gap-2.5 px-3 py-2 text-text-primary rounded-md hover:bg-surface-3 text-left cursor-pointer transition-colors",
+															isSelected && "bg-surface-3",
+														)}
+														onClick={() => onApplyWorkflowTemplate?.(flow.id)}
+													>
+														<div className="flex-1 min-w-0 flex flex-col gap-0.5">
+															<span className="font-semibold text-xs leading-none text-text-primary">
+																{flow.name}
+															</span>
+															{flow.description && (
+																<span className="text-[10px] text-text-tertiary leading-normal line-clamp-2">
+																	{flow.description}
+																</span>
+															)}
+														</div>
+														{isSelected ? (
+															<Check size={14} className="text-text-secondary shrink-0 mt-0.5" />
+														) : null}
+													</button>
+												);
+											})}
+										</div>
+										<div className="h-px bg-border my-1" />
+										<button
+											type="button"
+											className="flex w-full items-center gap-2 px-3 py-2 text-[13px] text-text-primary rounded-md hover:bg-surface-3 text-left cursor-pointer transition-colors"
+											onClick={onOpenWorkflowConfig}
+										>
+											<Settings size={14} className="text-text-secondary" />
+											<span>設定與步驟管理</span>
+										</button>
+									</div>
+								</RadixPopover.Content>
+							</RadixPopover.Portal>
+						</RadixPopover.Root>
+					)}
 
 					{/* Settings: always visible */}
 					<Button

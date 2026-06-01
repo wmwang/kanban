@@ -49,6 +49,7 @@ import type { TerminalSessionManager } from "../terminal/session-manager";
 import { resolveTaskCwd } from "../workspace/task-worktree";
 import { captureTaskTurnCheckpoint } from "../workspace/turn-checkpoints";
 import type { RuntimeTrpcContext, RuntimeTrpcWorkspaceScope } from "./app-router";
+import { handleWorkflowTrigger } from "./workflow-integration";
 
 export interface CreateRuntimeApiDependencies {
 	getActiveWorkspaceId: () => string | null;
@@ -67,6 +68,8 @@ export interface CreateRuntimeApiDependencies {
 	prepareForStateReset?: () => Promise<void>;
 	getUpdateStatus: () => RuntimeUpdateStatusResponse;
 	runUpdateNow: () => Promise<RuntimeRunUpdateResponse>;
+	broadcastRuntimeWorkspaceStateUpdated?: (workspaceId: string, workspacePath: string) => Promise<void> | void;
+	broadcastRuntimeProjectsUpdated?: (preferredCurrentProjectId: string | null) => Promise<void> | void;
 }
 
 async function resolveExistingTaskCwdOrEnsure(options: {
@@ -260,6 +263,18 @@ export function createRuntimeApi(deps: CreateRuntimeApiDependencies): RuntimeTrp
 						}
 					}
 
+					if (deps.broadcastRuntimeWorkspaceStateUpdated) {
+						void handleWorkflowTrigger(
+							workspaceScope.workspaceId,
+							workspaceScope.workspacePath,
+							body.taskId,
+							"on_turn_start",
+							deps as any,
+						).catch((err) => {
+							console.error("Workflow trigger on_turn_start failed:", err);
+						});
+					}
+
 					return {
 						ok: true,
 						summary: nextSummary,
@@ -308,6 +323,19 @@ export function createRuntimeApi(deps: CreateRuntimeApiDependencies): RuntimeTrp
 						// Best effort checkpointing only.
 					}
 				}
+
+				if (deps.broadcastRuntimeWorkspaceStateUpdated) {
+					void handleWorkflowTrigger(
+						workspaceScope.workspaceId,
+						workspaceScope.workspacePath,
+						body.taskId,
+						"on_turn_start",
+						deps as any,
+					).catch((err) => {
+						console.error("Workflow trigger on_turn_start failed:", err);
+					});
+				}
+
 				return {
 					ok: true,
 					summary: nextSummary,

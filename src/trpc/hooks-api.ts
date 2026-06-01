@@ -1,3 +1,5 @@
+import type { ClineTaskSessionService } from "../cline-sdk/cline-task-session-service";
+import type { RuntimeConfigState } from "../config/runtime-config";
 import type {
 	RuntimeHookEvent,
 	RuntimeHookIngestResponse,
@@ -9,6 +11,7 @@ import { loadWorkspaceContextById } from "../state/workspace-state";
 import type { TerminalSessionManager } from "../terminal/session-manager";
 import { captureTaskTurnCheckpoint, deleteTaskTurnCheckpointRef } from "../workspace/turn-checkpoints";
 import type { RuntimeTrpcContext } from "./app-router";
+import { handleWorkflowTrigger } from "./workflow-integration";
 
 export interface CreateHooksApiDependencies {
 	getWorkspacePathById: (workspaceId: string) => string | null;
@@ -21,6 +24,12 @@ export interface CreateHooksApiDependencies {
 		turn: number;
 	}) => Promise<RuntimeTaskTurnCheckpoint>;
 	deleteTaskTurnCheckpointRef?: (input: { cwd: string; ref: string }) => Promise<void>;
+	loadScopedRuntimeConfig: (scope: { workspaceId: string; workspacePath: string }) => Promise<RuntimeConfigState>;
+	getScopedTerminalManager: (scope: { workspaceId: string; workspacePath: string }) => Promise<TerminalSessionManager>;
+	getScopedClineTaskSessionService: (scope: {
+		workspaceId: string;
+		workspacePath: string;
+	}) => Promise<ClineTaskSessionService>;
 }
 
 function canTransitionTaskForHookEvent(summary: RuntimeTaskSessionSummary, event: RuntimeHookEvent): boolean {
@@ -110,6 +119,20 @@ export function createHooksApi(deps: CreateHooksApiDependencies): RuntimeTrpcCon
 
 				if (body.metadata) {
 					manager.applyHookActivity(taskId, body.metadata);
+				}
+
+				if (event === "to_review") {
+					void handleWorkflowTrigger(workspaceId, workspacePath, taskId, "on_turn_complete", deps as any).catch(
+						(err) => {
+							console.error("Workflow trigger on_turn_complete failed:", err);
+						},
+					);
+				} else {
+					void handleWorkflowTrigger(workspaceId, workspacePath, taskId, "on_turn_start", deps as any).catch(
+						(err) => {
+							console.error("Workflow trigger on_turn_start failed:", err);
+						},
+					);
 				}
 
 				void deps.broadcastRuntimeWorkspaceStateUpdated(workspaceId, workspacePath);

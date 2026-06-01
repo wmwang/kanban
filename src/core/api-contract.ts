@@ -129,6 +129,45 @@ function normalizeRuntimeTaskClineSettings(input: {
 	};
 }
 
+export const runtimeWorkflowHistoryEntrySchema = z.object({
+	stepId: z.string(),
+	timestamp: z.number(),
+	action: z.string(),
+});
+export type RuntimeWorkflowHistoryEntry = z.infer<typeof runtimeWorkflowHistoryEntrySchema>;
+
+export const runtimeStepActionSchema = z.object({
+	type: z.enum(["enable_plan_mode", "disable_plan_mode", "auto_start_agent", "move_to_next", "move_to_step"]),
+	targetStepId: z.string().optional(),
+});
+export type RuntimeStepAction = z.infer<typeof runtimeStepActionSchema>;
+
+export const runtimeStepEventsSchema = z.object({
+	on_enter: z.array(runtimeStepActionSchema).optional(),
+	on_exit: z.array(runtimeStepActionSchema).optional(),
+	on_turn_start: z.array(runtimeStepActionSchema).optional(),
+	on_turn_complete: z.array(runtimeStepActionSchema).optional(),
+});
+export type RuntimeStepEvents = z.infer<typeof runtimeStepEventsSchema>;
+
+export const runtimeWorkflowStepSchema = z.object({
+	id: z.string(),
+	name: z.string(),
+	columnId: z.string(),
+	allowManualMove: z.boolean().optional(),
+	events: runtimeStepEventsSchema.optional(),
+	promptHint: z.string().optional(),
+});
+export type RuntimeWorkflowStep = z.infer<typeof runtimeWorkflowStepSchema>;
+
+export const runtimeWorkflowTemplateSchema = z.object({
+	id: z.string(),
+	name: z.string(),
+	description: z.string().optional(),
+	steps: z.array(runtimeWorkflowStepSchema),
+});
+export type RuntimeWorkflowTemplate = z.infer<typeof runtimeWorkflowTemplateSchema>;
+
 export const runtimeBoardCardSchema = z
 	.object({
 		id: z.string(),
@@ -146,6 +185,8 @@ export const runtimeBoardCardSchema = z
 		baseRef: z.string(),
 		createdAt: z.number(),
 		updatedAt: z.number(),
+		currentStepId: z.string().optional(),
+		workflowHistory: z.array(runtimeWorkflowHistoryEntrySchema).optional(),
 	})
 	.transform(
 		({
@@ -187,6 +228,8 @@ export type RuntimeBoardDependency = z.infer<typeof runtimeBoardDependencySchema
 export const runtimeBoardDataSchema = z.object({
 	columns: z.array(runtimeBoardColumnSchema),
 	dependencies: z.array(runtimeBoardDependencySchema).default([]),
+	activeWorkflowId: z.string().optional(),
+	workflows: z.array(runtimeWorkflowTemplateSchema).optional(),
 });
 export type RuntimeBoardData = z.infer<typeof runtimeBoardDataSchema>;
 
@@ -1275,3 +1318,13 @@ export const runtimeHookIngestResponseSchema = z.object({
 	error: z.string().optional(),
 });
 export type RuntimeHookIngestResponse = z.infer<typeof runtimeHookIngestResponseSchema>;
+
+export const runtimeWorkflowTemplatesResponseSchema = z.object({
+	templates: z.array(runtimeWorkflowTemplateSchema),
+});
+export type RuntimeWorkflowTemplatesResponse = z.infer<typeof runtimeWorkflowTemplatesResponseSchema>;
+
+export const runtimeApplyWorkflowTemplateRequestSchema = z.object({
+	workflowId: z.string(),
+});
+export type RuntimeApplyWorkflowTemplateRequest = z.infer<typeof runtimeApplyWorkflowTemplateRequestSchema>;

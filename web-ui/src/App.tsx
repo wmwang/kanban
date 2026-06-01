@@ -30,6 +30,7 @@ import {
 } from "@/components/ui/dialog";
 import { Spinner } from "@/components/ui/spinner";
 import { UpdateNotificationController } from "@/components/update-notification-controller";
+import { WorkflowConfigDialog } from "@/components/workflow-config-dialog";
 import { createInitialBoardData } from "@/data/board-data";
 import { createIdleTaskSession } from "@/hooks/app-utils";
 import { KanbanAccessBlockedFallback } from "@/hooks/kanban-access-blocked-fallback";
@@ -64,12 +65,13 @@ import {
 	selectLatestTaskChatMessageForTask,
 	selectTaskChatMessagesForTask,
 } from "@/runtime/native-agent";
-import type { RuntimeClineReasoningEffort, RuntimeTaskSessionSummary } from "@/runtime/types";
+import { getRuntimeTrpcClient } from "@/runtime/trpc-client";
+import type { RuntimeClineReasoningEffort, RuntimeTaskSessionSummary, RuntimeWorkflowTemplate } from "@/runtime/types";
 import { useRuntimeProjectConfig } from "@/runtime/use-runtime-project-config";
 import { useTerminalConnectionReady } from "@/runtime/use-terminal-connection-ready";
 import { useWorkspacePersistence } from "@/runtime/use-workspace-persistence";
 import { saveWorkspaceState } from "@/runtime/workspace-state-query";
-import { applyTaskDetailClineSettingsChange, findCardSelection } from "@/state/board-state";
+import { applyTaskDetailClineSettingsChange, findCardSelection, normalizeBoardData } from "@/state/board-state";
 import {
 	getTaskWorkspaceInfo,
 	getTaskWorkspaceSnapshot,
@@ -77,7 +79,7 @@ import {
 	resetWorkspaceMetadataStore,
 } from "@/stores/workspace-metadata-store";
 import { useTerminalThemeColors } from "@/terminal/theme-colors";
-import type { BoardData } from "@/types";
+import type { BoardCard, BoardData } from "@/types";
 
 export default function App(): ReactElement {
 	const terminalThemeColors = useTerminalThemeColors();
@@ -481,6 +483,108 @@ export default function App(): ReactElement {
 		onWorkspaceRevisionChange: setWorkspaceRevision,
 		onWorkspaceStateConflict: handleWorkspaceStateConflict,
 	});
+
+	const [workflowTemplates, setWorkflowTemplates] = useState<RuntimeWorkflowTemplate[]>([]);
+	const [isWorkflowConfigOpen, setIsWorkflowConfigOpen] = useState(false);
+
+	const fetchTemplates = useCallback(async () => {
+		if (!currentProjectId) {
+			setWorkflowTemplates([]);
+			return;
+		}
+		try {
+			const client = getRuntimeTrpcClient(currentProjectId);
+			const res = await client.workspace.listWorkflowTemplates.query();
+			setWorkflowTemplates(res.templates);
+		} catch (err) {
+			console.error("Failed to list workflow templates", err);
+		}
+	}, [currentProjectId]);
+
+	useEffect(() => {
+		void fetchTemplates();
+	}, [fetchTemplates, board.activeWorkflowId]);
+
+	const handleApplyWorkflow = useCallback(
+		async (workflowId: string) => {
+			if (!currentProjectId) return;
+			try {
+				const client = getRuntimeTrpcClient(currentProjectId);
+				const res = await client.workspace.applyWorkflowTemplate.mutate({ workflowId });
+				const normalized = normalizeBoardData(res.board) ?? createInitialBoardData();
+				setBoard(normalized);
+				setWorkspaceRevision(res.revision);
+				showAppToast({
+					intent: "success",
+					message: "Workflow template applied successfully.",
+				});
+			} catch (err) {
+				const msg = err instanceof Error ? err.message : String(err);
+				notifyError(`Failed to apply workflow template: ${msg}`);
+			}
+		},
+		[currentProjectId, setBoard, setWorkspaceRevision],
+	);
+
+	const handleSaveWorkflowTemplates = useCallback(
+		async (customWorkflows: RuntimeWorkflowTemplate[], nextActiveId?: string) => {
+			setBoard((currentBoard) => ({
+				...currentBoard,
+				workflows: customWorkflows,
+				activeWorkflowId: nextActiveId ?? currentBoard.activeWorkflowId,
+			}));
+
+			if (nextActiveId && nextActiveId !== board.activeWorkflowId) {
+				await handleApplyWorkflow(nextActiveId);
+			}
+
+			void fetchTemplates();
+		},
+		[board.activeWorkflowId, handleApplyWorkflow, fetchTemplates, setBoard],
+	);
+
+	const handleOpenWorkflowConfig = useCallback(() => {
+		setIsWorkflowConfigOpen(true);
+	}, []);
+
+	const displayBoard = useMemo(() => {
+		const activeWorkflow =
+			board.activeWorkflowId && board.workflows
+				? board.workflows.find((w) => w.id === board.activeWorkflowId)
+				: null;
+		if (!activeWorkflow) {
+			return board;
+		}
+
+		const stepCardsMap = new Map<string, BoardCard[]>();
+		for (const step of activeWorkflow.steps) {
+			stepCardsMap.set(step.id, []);
+		}
+
+		for (const col of board.columns) {
+			for (const card of col.cards) {
+				let stepId = card.currentStepId;
+				if (!stepId || !stepCardsMap.has(stepId)) {
+					const matchedStep = activeWorkflow.steps.find((s) => s.columnId === col.id);
+					stepId = matchedStep ? matchedStep.id : activeWorkflow.steps[0]?.id;
+				}
+				if (stepId) {
+					stepCardsMap.get(stepId)!.push(card);
+				}
+			}
+		}
+
+		const columns = activeWorkflow.steps.map((step) => ({
+			id: step.id,
+			title: step.name,
+			cards: stepCardsMap.get(step.id) || [],
+		}));
+
+		return {
+			...board,
+			columns,
+		};
+	}, [board]);
 
 	useEffect(() => {
 		if (!streamError) {
@@ -886,6 +990,10 @@ export default function App(): ReactElement {
 						onToggleGitHistory={hasNoProjects ? undefined : handleToggleGitHistory}
 						isGitHistoryOpen={isGitHistoryOpen}
 						hideProjectDependentActions={shouldHideProjectDependentTopBarActions}
+						activeWorkflowId={board.activeWorkflowId}
+						workflows={workflowTemplates}
+						onApplyWorkflowTemplate={handleApplyWorkflow}
+						onOpenWorkflowConfig={handleOpenWorkflowConfig}
 					/>
 					<div className="relative flex flex-1 min-h-0 min-w-0 overflow-hidden">
 						<div
@@ -932,7 +1040,7 @@ export default function App(): ReactElement {
 											/>
 										) : (
 											<KanbanBoard
-												data={board}
+												data={displayBoard}
 												taskSessions={sessions}
 												workspacePath={workspacePath}
 												onCardSelect={handleCardSelect}
@@ -1108,6 +1216,7 @@ export default function App(): ReactElement {
 				/>
 				<TaskCreateDialog
 					open={isInlineTaskCreateOpen}
+					promptPlaceholder={workflowTemplates.find((w) => w.id === board.activeWorkflowId)?.steps[0]?.promptHint}
 					onOpenChange={handleCreateDialogOpenChange}
 					prompt={newTaskPrompt}
 					onPromptChange={setNewTaskPrompt}
@@ -1193,6 +1302,14 @@ export default function App(): ReactElement {
 						</AlertDialogAction>
 					</AlertDialogFooter>
 				</AlertDialog>
+
+				<WorkflowConfigDialog
+					open={isWorkflowConfigOpen}
+					onOpenChange={setIsWorkflowConfigOpen}
+					activeWorkflowId={board.activeWorkflowId}
+					workflows={workflowTemplates}
+					onSave={handleSaveWorkflowTemplates}
+				/>
 			</div>
 		</LayoutCustomizationsProvider>
 	);

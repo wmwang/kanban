@@ -126,6 +126,7 @@ export function TaskCreateDialog({
 	defaultProviderId,
 	defaultModelId,
 	defaultReasoningEffort,
+	promptPlaceholder,
 }: {
 	open: boolean;
 	onOpenChange: (open: boolean) => void;
@@ -161,6 +162,7 @@ export function TaskCreateDialog({
 	defaultModelId?: string | null;
 	/** Default Cline reasoning effort from runtimeConfig.clineProviderSettings.reasoningEffort */
 	defaultReasoningEffort?: RuntimeClineReasoningEffort | null;
+	promptPlaceholder?: string;
 }): ReactElement {
 	const [mode, setMode] = useState<"single" | "multi">("single");
 	const [createMore, setCreateMore] = useState(false);
@@ -440,7 +442,7 @@ export function TaskCreateDialog({
 							onImagesChange={onImagesChange}
 							onSubmit={handleCreateSingle}
 							onSubmitAndStart={() => handleRunSingleStartAction("start")}
-							placeholder="Describe the task..."
+							placeholder={promptPlaceholder || "Describe the task..."}
 							autoFocus
 							workspaceId={workspaceId}
 							showAttachImageButton={false}
@@ -480,7 +482,7 @@ export function TaskCreateDialog({
 										value={taskPrompt}
 										onChange={(e) => handleUpdateTaskPrompt(index, e.target.value)}
 										onKeyDown={(e) => handleInputKeyDown(index, e)}
-										placeholder="Describe the task..."
+										placeholder={promptPlaceholder || "Describe the task..."}
 										className="flex-1 min-w-0 rounded-md border border-border bg-surface-2 px-2.5 py-1.5 text-[13px] text-text-primary placeholder:text-text-tertiary focus:border-border-focus focus:outline-none"
 									/>
 									<Button

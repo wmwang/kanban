@@ -1,12 +1,14 @@
 import { TRPCError } from "@trpc/server";
 import type { ClineTaskSessionService } from "../cline-sdk/cline-task-session-service";
 import type {
+	RuntimeApplyWorkflowTemplateRequest,
 	RuntimeGitCheckoutResponse,
 	RuntimeGitDiscardResponse,
 	RuntimeGitSummaryResponse,
 	RuntimeGitSyncAction,
 	RuntimeGitSyncResponse,
 	RuntimeTaskSessionSummary,
+	RuntimeWorkflowTemplatesResponse,
 	RuntimeWorkspaceChangesMode,
 	RuntimeWorkspaceFileSearchResponse,
 	RuntimeWorkspaceStateResponse,
@@ -16,6 +18,7 @@ import {
 	parseWorktreeDeleteRequest,
 	parseWorktreeEnsureRequest,
 } from "../core/api-validation";
+import { DEFAULT_WORKFLOW_TEMPLATES } from "../core/default-templates";
 import { saveWorkspaceState, WorkspaceStateConflictError } from "../state/workspace-state";
 import type { TerminalSessionManager } from "../terminal/session-manager";
 import {
@@ -436,6 +439,90 @@ export function createWorkspaceApi(deps: CreateWorkspaceApiDependencies): Runtim
 				cwd: diffCwd,
 				commitHash: input.commitHash,
 			});
+		},
+		listWorkflowTemplates: async (workspaceScope) => {
+			const state = await deps.buildWorkspaceStateSnapshot(workspaceScope.workspaceId, workspaceScope.workspacePath);
+			const customTemplates = state.board.workflows ?? [];
+			const allTemplates = [...DEFAULT_WORKFLOW_TEMPLATES];
+			for (const custom of customTemplates) {
+				if (!allTemplates.some((t) => t.id === custom.id)) {
+					allTemplates.push(custom);
+				}
+			}
+			return {
+				templates: allTemplates,
+			} satisfies RuntimeWorkflowTemplatesResponse;
+		},
+		applyWorkflowTemplate: async (workspaceScope, input) => {
+			const state = await deps.buildWorkspaceStateSnapshot(workspaceScope.workspaceId, workspaceScope.workspacePath);
+			const board = state.board;
+
+			let template = DEFAULT_WORKFLOW_TEMPLATES.find((t) => t.id === input.workflowId);
+			if (!template) {
+				template = board.workflows?.find((t) => t.id === input.workflowId);
+			}
+
+			if (!template) {
+				throw new TRPCError({
+					code: "NOT_FOUND",
+					message: `Workflow template with ID ${input.workflowId} not found.`,
+				});
+			}
+
+			if (!board.workflows) {
+				board.workflows = [];
+			}
+			const existingIndex = board.workflows.findIndex((w) => w.id === template!.id);
+			if (existingIndex === -1) {
+				board.workflows.push(template);
+			} else {
+				board.workflows[existingIndex] = template;
+			}
+
+			board.activeWorkflowId = template.id;
+
+			const firstStep = template.steps[0];
+			if (!firstStep) {
+				throw new TRPCError({
+					code: "BAD_REQUEST",
+					message: `Workflow template ${template.name} has no steps.`,
+				});
+			}
+
+			for (const col of board.columns) {
+				for (const card of col.cards) {
+					card.currentStepId = firstStep.id;
+					card.updatedAt = Date.now();
+					if (!card.workflowHistory) {
+						card.workflowHistory = [];
+					}
+					card.workflowHistory.push({
+						stepId: firstStep.id,
+						timestamp: Date.now(),
+						action: "enter",
+					});
+				}
+			}
+
+			const terminalManager = await deps.ensureTerminalManagerForWorkspace(
+				workspaceScope.workspaceId,
+				workspaceScope.workspacePath,
+			);
+			const sessions: Record<string, RuntimeTaskSessionSummary> = { ...state.sessions };
+			for (const summary of terminalManager.listSummaries()) {
+				sessions[summary.taskId] = summary;
+			}
+
+			const response = await saveWorkspaceState(workspaceScope.workspacePath, {
+				board,
+				sessions,
+				expectedRevision: state.revision,
+			});
+
+			void deps.broadcastRuntimeWorkspaceStateUpdated(workspaceScope.workspaceId, workspaceScope.workspacePath);
+			void deps.broadcastRuntimeProjectsUpdated(workspaceScope.workspaceId);
+
+			return response;
 		},
 	};
 }

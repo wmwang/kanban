@@ -164,6 +164,8 @@ function normalizeCard(rawCard: unknown): BoardCard | null {
 		clineReasoningEffort?: unknown;
 		createdAt?: unknown;
 		updatedAt?: unknown;
+		currentStepId?: unknown;
+		workflowHistory?: unknown;
 	};
 	const prompt = typeof card.prompt === "string" ? card.prompt.trim() : "";
 	if (!prompt) {
@@ -201,6 +203,8 @@ function normalizeCard(rawCard: unknown): BoardCard | null {
 		...(clineSettings !== undefined ? { clineSettings } : {}),
 		createdAt: typeof card.createdAt === "number" ? card.createdAt : now,
 		updatedAt: typeof card.updatedAt === "number" ? card.updatedAt : now,
+		currentStepId: typeof card.currentStepId === "string" ? card.currentStepId : undefined,
+		workflowHistory: Array.isArray(card.workflowHistory) ? card.workflowHistory : undefined,
 	};
 }
 
@@ -311,10 +315,20 @@ export function normalizeBoardData(rawBoard: unknown): BoardData | null {
 		}
 	}
 
-	return runtimeTaskState.updateTaskDependencies({
+	const baseBoard = runtimeTaskState.updateTaskDependencies({
 		columns: normalizedColumns,
 		dependencies: normalizedDependencies,
 	});
+
+	const rawObj = rawBoard as { activeWorkflowId?: unknown; workflows?: unknown };
+	const activeWorkflowId = typeof rawObj.activeWorkflowId === "string" ? rawObj.activeWorkflowId : undefined;
+	const workflows = Array.isArray(rawObj.workflows) ? rawObj.workflows : undefined;
+
+	return {
+		...baseBoard,
+		...(activeWorkflowId ? { activeWorkflowId } : {}),
+		...(workflows ? { workflows } : {}),
+	};
 }
 
 export function addTaskToColumn(board: BoardData, columnId: BoardColumnId, draft: TaskDraft): BoardData {
@@ -403,6 +417,100 @@ export function applyDragResult(
 
 	if (type === "COLUMN") {
 		return { board };
+	}
+
+	const activeWorkflow =
+		board.activeWorkflowId && board.workflows ? board.workflows.find((w) => w.id === board.activeWorkflowId) : null;
+
+	if (activeWorkflow) {
+		const sourceStep = activeWorkflow.steps.find((s) => s.id === source.droppableId);
+		const destinationStep = activeWorkflow.steps.find((s) => s.id === destination.droppableId);
+		if (!sourceStep || !destinationStep) {
+			return { board };
+		}
+
+		if (sourceStep.allowManualMove === false && !options?.programmaticCardMoveInFlight) {
+			return { board };
+		}
+
+		const stepCardsMap = new Map<string, BoardCard[]>();
+		for (const s of activeWorkflow.steps) {
+			stepCardsMap.set(s.id, []);
+		}
+
+		for (const col of board.columns) {
+			for (const card of col.cards) {
+				let stepId = card.currentStepId;
+				if (!stepId || !stepCardsMap.has(stepId)) {
+					const matchedStep = activeWorkflow.steps.find((s) => s.columnId === col.id);
+					stepId = matchedStep ? matchedStep.id : activeWorkflow.steps[0]?.id;
+				}
+				if (stepId) {
+					stepCardsMap.get(stepId)!.push(card);
+				}
+			}
+		}
+
+		const sourceCards = stepCardsMap.get(sourceStep.id);
+		if (!sourceCards) {
+			return { board };
+		}
+
+		const [movedCard] = sourceCards.splice(source.index, 1);
+		if (!movedCard) {
+			return { board };
+		}
+
+		const now = Date.now();
+		const updatedCard: BoardCard = {
+			...movedCard,
+			currentStepId: destinationStep.id,
+			updatedAt: now,
+			workflowHistory: Array.isArray(movedCard.workflowHistory) ? [...movedCard.workflowHistory] : [],
+		};
+		updatedCard.workflowHistory!.push({
+			stepId: destinationStep.id,
+			timestamp: now,
+			action: "enter",
+		});
+
+		const targetCards = stepCardsMap.get(destinationStep.id);
+		if (!targetCards) {
+			return { board };
+		}
+		targetCards.splice(destination.index, 0, updatedCard);
+
+		const columns = board.columns.map((col) => {
+			const stepsForCol = activeWorkflow.steps.filter((s) => s.columnId === col.id);
+			const colCards: BoardCard[] = [];
+			for (const s of stepsForCol) {
+				const cards = stepCardsMap.get(s.id) || [];
+				colCards.push(...cards);
+			}
+			return {
+				...col,
+				cards: colCards,
+			};
+		});
+
+		const nextBoard = runtimeTaskState.updateTaskDependencies({
+			...board,
+			columns,
+		});
+
+		const moveEvent: TaskMoveEvent | undefined =
+			sourceStep.columnId !== destinationStep.columnId
+				? {
+						taskId: movedCard.id,
+						fromColumnId: sourceStep.columnId as BoardColumnId,
+						toColumnId: destinationStep.columnId as BoardColumnId,
+					}
+				: undefined;
+
+		return {
+			board: nextBoard,
+			moveEvent,
+		};
 	}
 
 	const sourceColumnIndex = board.columns.findIndex((column) => column.id === source.droppableId);

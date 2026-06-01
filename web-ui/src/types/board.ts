@@ -4,6 +4,7 @@ import type {
 	RuntimeTaskAutoReviewMode,
 	RuntimeTaskClineSettings,
 	RuntimeTaskImage,
+	RuntimeWorkflowTemplate,
 } from "@/runtime/types";
 
 export type BoardColumnId = RuntimeBoardColumnId;
@@ -49,6 +50,8 @@ export interface BoardCard {
 	baseRef: string;
 	createdAt: number;
 	updatedAt: number;
+	currentStepId?: string;
+	workflowHistory?: any[];
 }
 
 export interface BoardColumn {
@@ -67,6 +70,8 @@ export interface BoardDependency {
 export interface BoardData {
 	columns: BoardColumn[];
 	dependencies: BoardDependency[];
+	activeWorkflowId?: string;
+	workflows?: RuntimeWorkflowTemplate[];
 }
 
 export interface ReviewTaskWorkspaceSnapshot {

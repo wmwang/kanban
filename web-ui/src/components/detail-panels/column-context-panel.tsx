@@ -60,9 +60,9 @@ function ColumnSection({
 	defaultClineModelId?: string | null;
 }): React.ReactElement {
 	const [open, setOpen] = useState(defaultOpen);
-	const canCreate = column.id === "backlog" && onCreateTask;
-	const canStartAllTasks = column.id === "backlog" && onStartAllTasks;
-	const canClearTrash = column.id === "trash" && onClearTrash;
+	const canCreate = Boolean(onCreateTask);
+	const canStartAllTasks = Boolean(onStartAllTasks);
+	const canClearTrash = Boolean(onClearTrash);
 	const cardDropType = "CARD";
 	const isDropDisabled = isCardDropDisabled(column.id, activeDragSourceColumnId ?? null);
 

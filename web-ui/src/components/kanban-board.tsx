@@ -9,12 +9,12 @@ import {
 	type SnapDragActions,
 } from "@hello-pangea/dnd";
 import type { ReactNode } from "react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { BoardColumn } from "@/components/board-column";
 import { DependencyOverlay } from "@/components/dependencies/dependency-overlay";
 import { useDependencyLinking } from "@/components/dependencies/use-dependency-linking";
-import type { RuntimeTaskSessionSummary } from "@/runtime/types";
+import type { RuntimeTaskSessionSummary, RuntimeWorkflowTemplate } from "@/runtime/types";
 import { canCreateTaskDependency } from "@/state/board-state";
 import { findCardColumnId, type ProgrammaticCardMoveInFlight } from "@/state/drag-rules";
 import type { BoardCard, BoardColumnId, BoardData, BoardDependency } from "@/types";
@@ -55,7 +55,12 @@ export function KanbanBoard({
 	workspacePath,
 	defaultClineModelId,
 }: {
-	data: BoardData;
+	data: {
+		columns: Array<{ id: string; title: string; cards: BoardCard[] }>;
+		dependencies: BoardDependency[];
+		activeWorkflowId?: string;
+		workflows?: RuntimeWorkflowTemplate[];
+	};
 	taskSessions: Record<string, RuntimeTaskSessionSummary>;
 	onCardSelect: (taskId: string) => void;
 	onCreateTask: () => void;
@@ -85,15 +90,26 @@ export function KanbanBoard({
 	const dragOccurredRef = useRef(false);
 	const boardRef = useRef<HTMLElement>(null);
 	const sensorApiRef = useRef<SensorAPI | null>(null);
-	const latestDataRef = useRef<BoardData>(data);
+	const latestDataRef = useRef<typeof data>(data);
 	const programmaticCardMoveInFlightRef = useRef<ProgrammaticCardMoveInFlight | null>(null);
 	const [activeDragTaskId, setActiveDragTaskId] = useState<string | null>(null);
 
-	const [activeDragSourceColumnId, setActiveDragSourceColumnId] = useState<BoardColumnId | null>(null);
+	const [activeDragSourceColumnId, setActiveDragSourceColumnId] = useState<string | null>(null);
 	const [programmaticCardMoveInFlight, setProgrammaticCardMoveInFlight] =
 		useState<ProgrammaticCardMoveInFlight | null>(null);
+
+	const currentColumnOrder = useMemo(() => {
+		if (data.activeWorkflowId && data.workflows) {
+			const wf = data.workflows.find((w) => w.id === data.activeWorkflowId);
+			if (wf) {
+				return wf.steps.map((s: any) => s.id);
+			}
+		}
+		return ["backlog", "in_progress", "review", "trash"];
+	}, [data.activeWorkflowId, data.workflows]);
 	const dependencyLinking = useDependencyLinking({
-		canLinkTasks: (fromTaskId, toTaskId) => canCreateTaskDependency(data, fromTaskId, toTaskId),
+		canLinkTasks: (fromTaskId, toTaskId) =>
+			canCreateTaskDependency(data as unknown as BoardData, fromTaskId, toTaskId),
 		onCreateDependency,
 	});
 
@@ -119,7 +135,7 @@ export function KanbanBoard({
 			return false;
 		}
 		const sourceCardElement = boardElement.querySelector<HTMLElement>(`[data-task-id="${taskId}"]`);
-		const sourceColumnId = findCardColumnId(latestDataRef.current.columns, taskId);
+		const sourceColumnId = findCardColumnId(latestDataRef.current.columns as any, taskId);
 		const sourceColumnElement = sourceColumnId
 			? boardElement.querySelector<HTMLElement>(`section[data-column-id="${sourceColumnId}"]`)
 			: null;
@@ -197,7 +213,7 @@ export function KanbanBoard({
 		(move) => {
 			const { taskId, toColumnId: targetColumnId } = move;
 			const board = latestDataRef.current;
-			const sourceColumnId = findCardColumnId(board.columns, taskId);
+			const sourceColumnId = findCardColumnId(board.columns as any, taskId);
 			if (!sourceColumnId || sourceColumnId !== move.fromColumnId || sourceColumnId === targetColumnId) {
 				return false;
 			}
@@ -207,8 +223,8 @@ export function KanbanBoard({
 				return false;
 			}
 
-			const sourceOrderIndex = BOARD_COLUMN_ORDER.indexOf(sourceColumnId);
-			const targetOrderIndex = BOARD_COLUMN_ORDER.indexOf(targetColumnId);
+			const sourceOrderIndex = currentColumnOrder.indexOf(sourceColumnId);
+			const targetOrderIndex = currentColumnOrder.indexOf(targetColumnId);
 			if (sourceOrderIndex < 0 || targetOrderIndex < 0) {
 				return false;
 			}
@@ -326,6 +342,7 @@ export function KanbanBoard({
 			clearProgrammaticCardMoveInFlight,
 			getElementClientCenter,
 			getProgrammaticTopTargetClientSelection,
+			currentColumnOrder,
 		],
 	);
 
@@ -339,7 +356,7 @@ export function KanbanBoard({
 	const handleBeforeCapture = useCallback(
 		(start: BeforeCapture) => {
 			setActiveDragTaskId(start.draggableId);
-			setActiveDragSourceColumnId(findCardColumnId(data.columns, start.draggableId));
+			setActiveDragSourceColumnId(findCardColumnId(data.columns as any, start.draggableId));
 		},
 		[data],
 	);
@@ -364,9 +381,13 @@ export function KanbanBoard({
 	// Dependency links should reroute as soon as motion starts, not only after drop.
 	// Treat the active card as already belonging to its destination/effective column
 	// so the edge transition can animate alongside the move.
+	const activeWorkflowForDrag = data.workflows?.find((w) => w.id === data.activeWorkflowId);
+	const activeDragSourceStep = activeWorkflowForDrag?.steps.find((s: any) => s.id === activeDragSourceColumnId);
+	const mappedDragSourceColumnId = activeDragSourceStep ? activeDragSourceStep.columnId : activeDragSourceColumnId;
+
 	const activeTaskEffectiveColumnId =
 		programmaticCardMoveInFlight?.toColumnId ??
-		(activeDragTaskId !== null && activeDragSourceColumnId === "backlog" ? "in_progress" : null);
+		(activeDragTaskId !== null && mappedDragSourceColumnId === "backlog" ? "in_progress" : null);
 
 	return (
 		<DragDropContext
@@ -380,44 +401,52 @@ export function KanbanBoard({
 				className="kb-board kb-dependency-surface"
 				data-programmatic-card-move={programmaticCardMoveInFlight ? "true" : undefined}
 			>
-				{data.columns.map((column) => (
-					<BoardColumn
-						key={column.id}
-						column={column}
-						taskSessions={taskSessions}
-						onCreateTask={column.id === "backlog" ? onCreateTask : undefined}
-						onStartTask={column.id === "backlog" ? onStartTask : undefined}
-						onStartAllTasks={column.id === "backlog" ? onStartAllTasks : undefined}
-						onClearTrash={column.id === "trash" ? onClearTrash : undefined}
-						editingTaskId={column.id === "backlog" ? editingTaskId : null}
-						inlineTaskEditor={column.id === "backlog" ? inlineTaskEditor : undefined}
-						onEditTask={column.id === "backlog" ? onEditTask : undefined}
-						onSaveTitle={column.id !== "trash" ? onSaveTaskTitle : undefined}
-						onCommitTask={column.id === "review" ? onCommitTask : undefined}
-						onOpenPrTask={column.id === "review" ? onOpenPrTask : undefined}
-						onCancelAutomaticTaskAction={onCancelAutomaticTaskAction}
-						onMoveToTrashTask={column.id === "review" ? onMoveToTrashTask : undefined}
-						onRestoreFromTrashTask={column.id === "trash" ? onRestoreFromTrashTask : undefined}
-						commitTaskLoadingById={column.id === "review" ? commitTaskLoadingById : undefined}
-						openPrTaskLoadingById={column.id === "review" ? openPrTaskLoadingById : undefined}
-						moveToTrashLoadingById={column.id === "review" ? moveToTrashLoadingById : undefined}
-						activeDragTaskId={activeDragTaskId}
-						activeDragSourceColumnId={activeDragSourceColumnId}
-						programmaticCardMoveInFlight={programmaticCardMoveInFlight}
-						onDependencyPointerDown={dependencyLinking.onDependencyPointerDown}
-						onDependencyPointerEnter={dependencyLinking.onDependencyPointerEnter}
-						dependencySourceTaskId={dependencyLinking.draft?.sourceTaskId ?? null}
-						dependencyTargetTaskId={dependencyLinking.draft?.targetTaskId ?? null}
-						isDependencyLinking={dependencyLinking.draft !== null}
-						workspacePath={workspacePath}
-						defaultClineModelId={defaultClineModelId}
-						onCardClick={(card) => {
-							if (!dragOccurredRef.current) {
-								onCardSelect(card.id);
-							}
-						}}
-					/>
-				))}
+				{data.columns.map((column) => {
+					const activeWorkflow = data.workflows?.find((w) => w.id === data.activeWorkflowId);
+					const step = activeWorkflow?.steps.find((s: any) => s.id === column.id);
+					const mappedColumnId = step ? step.columnId : column.id;
+					const isDragDisabled = step ? step.allowManualMove === false : false;
+
+					return (
+						<BoardColumn
+							key={column.id}
+							column={column}
+							taskSessions={taskSessions}
+							isDragDisabled={isDragDisabled}
+							onCreateTask={mappedColumnId === "backlog" ? onCreateTask : undefined}
+							onStartTask={mappedColumnId === "backlog" ? onStartTask : undefined}
+							onStartAllTasks={mappedColumnId === "backlog" ? onStartAllTasks : undefined}
+							onClearTrash={mappedColumnId === "trash" ? onClearTrash : undefined}
+							editingTaskId={mappedColumnId === "backlog" ? editingTaskId : null}
+							inlineTaskEditor={mappedColumnId === "backlog" ? inlineTaskEditor : undefined}
+							onEditTask={mappedColumnId === "backlog" ? onEditTask : undefined}
+							onSaveTitle={mappedColumnId !== "trash" ? onSaveTaskTitle : undefined}
+							onCommitTask={mappedColumnId === "review" ? onCommitTask : undefined}
+							onOpenPrTask={mappedColumnId === "review" ? onOpenPrTask : undefined}
+							onCancelAutomaticTaskAction={onCancelAutomaticTaskAction}
+							onMoveToTrashTask={mappedColumnId === "review" ? onMoveToTrashTask : undefined}
+							onRestoreFromTrashTask={mappedColumnId === "trash" ? onRestoreFromTrashTask : undefined}
+							commitTaskLoadingById={mappedColumnId === "review" ? commitTaskLoadingById : undefined}
+							openPrTaskLoadingById={mappedColumnId === "review" ? openPrTaskLoadingById : undefined}
+							moveToTrashLoadingById={mappedColumnId === "review" ? moveToTrashLoadingById : undefined}
+							activeDragTaskId={activeDragTaskId}
+							activeDragSourceColumnId={activeDragSourceColumnId}
+							programmaticCardMoveInFlight={programmaticCardMoveInFlight}
+							onDependencyPointerDown={dependencyLinking.onDependencyPointerDown}
+							onDependencyPointerEnter={dependencyLinking.onDependencyPointerEnter}
+							dependencySourceTaskId={dependencyLinking.draft?.sourceTaskId ?? null}
+							dependencyTargetTaskId={dependencyLinking.draft?.targetTaskId ?? null}
+							isDependencyLinking={dependencyLinking.draft !== null}
+							workspacePath={workspacePath}
+							defaultClineModelId={defaultClineModelId}
+							onCardClick={(card) => {
+								if (!dragOccurredRef.current) {
+									onCardSelect(card.id);
+								}
+							}}
+						/>
+					);
+				})}
 				<DependencyOverlay
 					containerRef={boardRef}
 					dependencies={dependencies}

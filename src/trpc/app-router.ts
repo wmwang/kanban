@@ -6,6 +6,7 @@ import { initTRPC, TRPCError } from "@trpc/server";
 import { z } from "zod";
 
 import type {
+	RuntimeApplyWorkflowTemplateRequest,
 	RuntimeClineAccountBalanceResponse,
 	RuntimeClineAccountOrganizationsResponse,
 	RuntimeClineAccountProfileResponse,
@@ -84,6 +85,7 @@ import type {
 	RuntimeTaskWorkspaceInfoRequest,
 	RuntimeTaskWorkspaceInfoResponse,
 	RuntimeUpdateStatusResponse,
+	RuntimeWorkflowTemplatesResponse,
 	RuntimeWorkspaceChangesRequest,
 	RuntimeWorkspaceChangesResponse,
 	RuntimeWorkspaceFileSearchRequest,
@@ -97,6 +99,7 @@ import type {
 	RuntimeWorktreeEnsureResponse,
 } from "../core/api-contract";
 import {
+	runtimeApplyWorkflowTemplateRequestSchema,
 	runtimeClineAccountBalanceResponseSchema,
 	runtimeClineAccountOrganizationsResponseSchema,
 	runtimeClineAccountProfileResponseSchema,
@@ -175,6 +178,7 @@ import {
 	runtimeTaskWorkspaceInfoRequestSchema,
 	runtimeTaskWorkspaceInfoResponseSchema,
 	runtimeUpdateStatusResponseSchema,
+	runtimeWorkflowTemplatesResponseSchema,
 	runtimeWorkspaceChangesRequestSchema,
 	runtimeWorkspaceChangesResponseSchema,
 	runtimeWorkspaceFileSearchRequestSchema,
@@ -350,6 +354,11 @@ export interface RuntimeTrpcContext {
 			scope: RuntimeTrpcWorkspaceScope,
 			input: RuntimeGitCommitDiffRequest,
 		) => Promise<RuntimeGitCommitDiffResponse>;
+		listWorkflowTemplates: (scope: RuntimeTrpcWorkspaceScope) => Promise<RuntimeWorkflowTemplatesResponse>;
+		applyWorkflowTemplate: (
+			scope: RuntimeTrpcWorkspaceScope,
+			input: RuntimeApplyWorkflowTemplateRequest,
+		) => Promise<RuntimeWorkspaceStateResponse>;
 	};
 	projectsApi: {
 		listProjects: (preferredWorkspaceId: string | null) => Promise<RuntimeProjectsResponse>;
@@ -688,6 +697,17 @@ export const runtimeAppRouter = t.router({
 			.output(runtimeGitCommitDiffResponseSchema)
 			.query(async ({ ctx, input }) => {
 				return await ctx.workspaceApi.loadCommitDiff(ctx.workspaceScope, input);
+			}),
+		listWorkflowTemplates: workspaceProcedure
+			.output(runtimeWorkflowTemplatesResponseSchema)
+			.query(async ({ ctx }) => {
+				return await ctx.workspaceApi.listWorkflowTemplates(ctx.workspaceScope);
+			}),
+		applyWorkflowTemplate: workspaceProcedure
+			.input(runtimeApplyWorkflowTemplateRequestSchema)
+			.output(runtimeWorkspaceStateResponseSchema)
+			.mutation(async ({ ctx, input }) => {
+				return await ctx.workspaceApi.applyWorkflowTemplate(ctx.workspaceScope, input);
 			}),
 	}),
 	projects: t.router({

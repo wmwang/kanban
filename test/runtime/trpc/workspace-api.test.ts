@@ -13,6 +13,10 @@ const workspaceChangesMocks = vi.hoisted(() => ({
 	getWorkspaceChangesFromRef: vi.fn(),
 }));
 
+const workspaceStateMocks = vi.hoisted(() => ({
+	saveWorkspaceState: vi.fn(),
+}));
+
 vi.mock("../../../src/workspace/task-worktree.js", () => ({
 	deleteTaskWorktree: vi.fn(),
 	ensureTaskWorktreeIfDoesntExist: vi.fn(),
@@ -25,6 +29,10 @@ vi.mock("../../../src/workspace/get-workspace-changes.js", () => ({
 	getWorkspaceChanges: workspaceChangesMocks.getWorkspaceChanges,
 	getWorkspaceChangesBetweenRefs: workspaceChangesMocks.getWorkspaceChangesBetweenRefs,
 	getWorkspaceChangesFromRef: workspaceChangesMocks.getWorkspaceChangesFromRef,
+}));
+
+vi.mock("../../../src/state/workspace-state", () => ({
+	saveWorkspaceState: workspaceStateMocks.saveWorkspaceState,
 }));
 
 import { createWorkspaceApi } from "../../../src/trpc/workspace-api";
@@ -323,5 +331,124 @@ describe("createWorkspaceApi loadChanges", () => {
 		expect(response).toBe(emptyResponse);
 		expect(workspaceChangesMocks.createEmptyWorkspaceChangesResponse).toHaveBeenCalledWith("/tmp/repo");
 		expect(workspaceChangesMocks.getWorkspaceChanges).not.toHaveBeenCalled();
+	});
+});
+
+describe("createWorkspaceApi workflow template procedures", () => {
+	it("listWorkflowTemplates should return default templates and custom templates", async () => {
+		const board = {
+			columns: [],
+			workflows: [
+				{
+					id: "custom-flow",
+					name: "自訂工作流",
+					steps: [],
+				},
+			],
+		};
+
+		const buildWorkspaceStateSnapshot = vi.fn().mockResolvedValue({
+			repoPath: "/tmp/repo",
+			statePath: "/tmp/state",
+			git: { currentBranch: "main", defaultBranch: "main", branches: ["main"] },
+			board,
+			sessions: {},
+			revision: 1,
+		});
+
+		const api = createWorkspaceApi({
+			ensureTerminalManagerForWorkspace: vi.fn(),
+			getScopedClineTaskSessionService: vi.fn(),
+			broadcastRuntimeWorkspaceStateUpdated: vi.fn(),
+			broadcastRuntimeProjectsUpdated: vi.fn(),
+			buildWorkspaceStateSnapshot,
+		});
+
+		const result = await api.listWorkflowTemplates({
+			workspaceId: "workspace-1",
+			workspacePath: "/tmp/repo",
+		});
+
+		expect(result.templates.length).toBeGreaterThanOrEqual(4); // 3個預設 + 1個自訂
+		expect(result.templates.some((t) => t.id === "default-kanban")).toBe(true);
+		expect(result.templates.some((t) => t.id === "custom-flow")).toBe(true);
+	});
+
+	it("applyWorkflowTemplate should update activeWorkflowId and card currentStepId", async () => {
+		const board = {
+			columns: [
+				{
+					id: "backlog",
+					title: "Backlog",
+					cards: [
+						{
+							id: "card-1",
+							prompt: "測試",
+							baseRef: "main",
+							startInPlanMode: false,
+							createdAt: 1,
+							updatedAt: 1,
+						},
+					],
+				},
+			],
+			workflows: [],
+		};
+
+		const buildWorkspaceStateSnapshot = vi.fn().mockResolvedValue({
+			repoPath: "/tmp/repo",
+			statePath: "/tmp/state",
+			git: { currentBranch: "main", defaultBranch: "main", branches: ["main"] },
+			board,
+			sessions: {},
+			revision: 1,
+		});
+
+		const terminalManager = {
+			listSummaries: vi.fn().mockReturnValue([]),
+		};
+
+		const broadcastRuntimeWorkspaceStateUpdated = vi.fn();
+		const broadcastRuntimeProjectsUpdated = vi.fn();
+
+		const api = createWorkspaceApi({
+			ensureTerminalManagerForWorkspace: vi.fn().mockResolvedValue(terminalManager as any),
+			getScopedClineTaskSessionService: vi.fn(),
+			broadcastRuntimeWorkspaceStateUpdated,
+			broadcastRuntimeProjectsUpdated,
+			buildWorkspaceStateSnapshot,
+		});
+
+		workspaceStateMocks.saveWorkspaceState.mockResolvedValue({
+			repoPath: "/tmp/repo",
+			statePath: "/tmp/state",
+			board,
+			sessions: {},
+			revision: 2,
+		});
+
+		const response = await api.applyWorkflowTemplate(
+			{
+				workspaceId: "workspace-1",
+				workspacePath: "/tmp/repo",
+			},
+			{
+				workflowId: "plan-and-build",
+			},
+		);
+
+		expect(response).toBeDefined();
+		expect(workspaceStateMocks.saveWorkspaceState).toHaveBeenCalled();
+
+		const callArgs = workspaceStateMocks.saveWorkspaceState.mock.calls[0];
+		expect(callArgs[0]).toBe("/tmp/repo");
+
+		const savedBoard = callArgs[1].board;
+		expect(savedBoard.activeWorkflowId).toBe("plan-and-build");
+		expect(savedBoard.columns[0].cards[0].currentStepId).toBe("backlog");
+		expect(savedBoard.columns[0].cards[0].workflowHistory[0].action).toBe("enter");
+
+		expect(broadcastRuntimeWorkspaceStateUpdated).toHaveBeenCalledWith("workspace-1", "/tmp/repo");
+		expect(broadcastRuntimeProjectsUpdated).toHaveBeenCalledWith("workspace-1");
 	});
 });

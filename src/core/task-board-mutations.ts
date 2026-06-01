@@ -10,6 +10,7 @@ import type {
 } from "./api-contract";
 import { createUniqueTaskId } from "./task-id";
 import { resolveTaskTitle } from "./task-title";
+import { WorkflowEngine } from "./workflow-engine";
 
 export interface RuntimeCreateTaskInput {
 	taskId?: string;
@@ -563,13 +564,91 @@ export function moveTaskToColumn(
 		return column;
 	});
 
+	let updatedBoard = updateTaskDependencies({
+		...board,
+		columns,
+	});
+	let updatedTask = movedTask;
+
+	if (updatedBoard.activeWorkflowId) {
+		const engine = new WorkflowEngine();
+		const context = { board: updatedBoard };
+
+		// 1. 觸發舊步驟的 on_exit
+		const oldStepId =
+			task.currentStepId ||
+			updatedBoard.workflows
+				?.find((w) => w.id === updatedBoard.activeWorkflowId)
+				?.steps.find((s) => s.columnId === found.columnId)?.id;
+
+		if (oldStepId) {
+			engine.handleTrigger(normalizedTaskId, "on_exit", context, oldStepId);
+		}
+
+		// 2. 確定新步驟
+		const newStepId = updatedBoard.workflows
+			?.find((w) => w.id === updatedBoard.activeWorkflowId)
+			?.steps.find((s) => s.columnId === targetColumnId)?.id;
+
+		if (newStepId) {
+			// 在進入新步驟前，更新卡片的 currentStepId 及 history
+			for (const col of context.board.columns) {
+				const c = col.cards.find((x) => x.id === normalizedTaskId);
+				if (c) {
+					c.currentStepId = newStepId;
+					if (!c.workflowHistory) {
+						c.workflowHistory = [];
+					}
+					c.workflowHistory.push({
+						stepId: newStepId,
+						timestamp: now,
+						action: "enter",
+					});
+					updatedTask = c;
+					break;
+				}
+			}
+
+			// 觸發新步驟的 on_enter
+			engine.handleTrigger(normalizedTaskId, "on_enter", context, newStepId);
+		} else {
+			// 如果新 Column 沒有對應的步驟，則清除 currentStepId
+			for (const col of context.board.columns) {
+				const c = col.cards.find((x) => x.id === normalizedTaskId);
+				if (c) {
+					if (c.currentStepId) {
+						if (!c.workflowHistory) {
+							c.workflowHistory = [];
+						}
+						c.workflowHistory.push({
+							stepId: c.currentStepId,
+							timestamp: now,
+							action: "exit",
+						});
+					}
+					c.currentStepId = undefined;
+					updatedTask = c;
+					break;
+				}
+			}
+		}
+
+		updatedBoard = context.board;
+
+		// 再次同步 updatedTask，以防在 on_enter/on_exit 執行 actions 時，卡片屬性被變更
+		for (const col of updatedBoard.columns) {
+			const c = col.cards.find((x) => x.id === normalizedTaskId);
+			if (c) {
+				updatedTask = c;
+				break;
+			}
+		}
+	}
+
 	return {
 		moved: true,
-		board: updateTaskDependencies({
-			...board,
-			columns,
-		}),
-		task: movedTask,
+		board: updatedBoard,
+		task: updatedTask,
 		fromColumnId: found.columnId,
 	};
 }

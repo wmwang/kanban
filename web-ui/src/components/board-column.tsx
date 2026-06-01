@@ -39,8 +39,9 @@ export function BoardColumn({
 	isDependencyLinking,
 	workspacePath,
 	defaultClineModelId,
+	isDragDisabled = false,
 }: {
-	column: BoardColumnModel;
+	column: { id: string; title: string; cards: BoardCardModel[] };
 	taskSessions: Record<string, RuntimeTaskSessionSummary>;
 	onCreateTask?: () => void;
 	onStartTask?: (taskId: string) => void;
@@ -60,7 +61,7 @@ export function BoardColumn({
 	moveToTrashLoadingById?: Record<string, boolean>;
 	onCardClick?: (card: BoardCardModel) => void;
 	activeDragTaskId?: string | null;
-	activeDragSourceColumnId?: BoardColumnId | null;
+	activeDragSourceColumnId?: string | null;
 	programmaticCardMoveInFlight?: ProgrammaticCardMoveInFlight | null;
 	onDependencyPointerDown?: (taskId: string, event: ReactMouseEvent<HTMLElement>) => void;
 	onDependencyPointerEnter?: (taskId: string) => void;
@@ -69,15 +70,20 @@ export function BoardColumn({
 	isDependencyLinking?: boolean;
 	workspacePath?: string | null;
 	defaultClineModelId?: string | null;
+	isDragDisabled?: boolean;
 }): React.ReactElement {
-	const canCreate = column.id === "backlog" && onCreateTask;
-	const canStartAllTasks = column.id === "backlog" && onStartAllTasks;
-	const canClearTrash = column.id === "trash" && onClearTrash;
+	const canCreate = Boolean(onCreateTask);
+	const canStartAllTasks = Boolean(onStartAllTasks);
+	const canClearTrash = Boolean(onClearTrash);
 	const cardDropType = "CARD";
-	const isDropDisabled = isCardDropDisabled(column.id, activeDragSourceColumnId ?? null, {
-		activeDragTaskId,
-		programmaticCardMoveInFlight,
-	});
+	const isDropDisabled = isCardDropDisabled(
+		column.id as BoardColumnId,
+		activeDragSourceColumnId as BoardColumnId | null,
+		{
+			activeDragTaskId,
+			programmaticCardMoveInFlight,
+		},
+	);
 	const createTaskButtonText = (
 		<span className="inline-flex items-center gap-1.5">
 			<span>Create task</span>
@@ -171,6 +177,7 @@ export function BoardColumn({
 											card={card}
 											index={draggableIndex}
 											columnId={column.id}
+											isDragDisabled={isDragDisabled}
 											sessionSummary={taskSessions[card.id]}
 											onStart={onStartTask}
 											onMoveToTrash={onMoveToTrashTask}

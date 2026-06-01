@@ -4,6 +4,10 @@ import type { RuntimeTaskSessionSummary } from "../../../src/core/api-contract";
 import type { TerminalSessionManager } from "../../../src/terminal/session-manager";
 import { createHooksApi } from "../../../src/trpc/hooks-api";
 
+vi.mock("../../../src/trpc/workflow-integration", () => ({
+	handleWorkflowTrigger: vi.fn().mockResolvedValue(undefined),
+}));
+
 function createSummary(overrides: Partial<RuntimeTaskSessionSummary> = {}): RuntimeTaskSessionSummary {
 	return {
 		taskId: "task-1",
@@ -36,6 +40,9 @@ describe("createHooksApi", () => {
 			ensureTerminalManagerForWorkspace: vi.fn(async () => manager),
 			broadcastRuntimeWorkspaceStateUpdated: vi.fn(),
 			broadcastTaskReadyForReview: vi.fn(),
+			loadScopedRuntimeConfig: vi.fn().mockResolvedValue({}),
+			getScopedTerminalManager: vi.fn().mockResolvedValue(manager),
+			getScopedClineTaskSessionService: vi.fn().mockResolvedValue({}),
 		});
 
 		const response = await api.ingest({
@@ -63,6 +70,9 @@ describe("createHooksApi", () => {
 			ensureTerminalManagerForWorkspace: vi.fn(async () => manager),
 			broadcastRuntimeWorkspaceStateUpdated: vi.fn(),
 			broadcastTaskReadyForReview: vi.fn(),
+			loadScopedRuntimeConfig: vi.fn().mockResolvedValue({}),
+			getScopedTerminalManager: vi.fn().mockResolvedValue(manager),
+			getScopedClineTaskSessionService: vi.fn().mockResolvedValue({}),
 		});
 
 		const response = await api.ingest({
@@ -125,6 +135,9 @@ describe("createHooksApi", () => {
 			broadcastTaskReadyForReview: vi.fn(),
 			captureTaskTurnCheckpoint,
 			deleteTaskTurnCheckpointRef,
+			loadScopedRuntimeConfig: vi.fn().mockResolvedValue({}),
+			getScopedTerminalManager: vi.fn().mockResolvedValue(manager),
+			getScopedClineTaskSessionService: vi.fn().mockResolvedValue({}),
 		});
 
 		const response = await api.ingest({
